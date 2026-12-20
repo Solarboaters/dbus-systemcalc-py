@@ -166,6 +166,37 @@ class MotorDriveRangeTest(TestSystemCalcBase):
 			}
 		)
 
+	def test_range_recovers_after_gps_clock_correction(self):
+		self._addGps()
+		self._addMotorDrive()
+		self._addBattery()
+		self._update_values()
+
+		# At 30 A each minute contributes 0.5 Ah. The boat slows from
+		# 100 to 50 m/min as GPS time moves back an hour.
+		self.simulate_steps(
+			[
+				[3600000, 0, 0, 720, 30],
+				[60000, 100, 0, 720, 30],
+				[60000, 100, 0, 720, 30],
+				[-3600000, 50, 0, 720, 30],
+				[60000, 50, 0, 720, 30],  # Re-establish continuity.
+				[60000, 50, 0, 720, 30],
+			]
+		)
+
+		# The next battery update uses 1.5 Ah over 250 m, including the
+		# two valid minutes before the correction. 48 Ah / 6 Ah/km = 8 km.
+		self._monitor.set_value("com.victronenergy.battery.ttyO1", "/Soc", 48)
+		self._update_values()
+		self._check_values(
+			{
+				"/MotorDrive/Range": 8.0,
+				"/MotorDrive/ConsumptionAhkm": 6.0,
+				"/MotorDrive/ConsumptionWhkm": 144.0,
+			}
+		)
+
 	def test_zero_consumption(self):
 		self._addGps()
 		self._addMotorDrive()
