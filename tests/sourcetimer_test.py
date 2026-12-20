@@ -3,26 +3,27 @@ import context
 
 # Testing tools
 from mock_gobject import timer_manager
+from unittest.mock import patch
 
 # our own packages
 from base import TestSystemCalcBase
-from delegates import SourceTimers
+from delegates import sourcetimers
 
 # Monkey patching for unit tests
 import patches
-import unittest
-from unittest.mock import patch
-import delegates.sourcetimers as sourcetimers
-
-# Time travel patch
-production_get_time = SourceTimers._get_time
-SourceTimers._get_time = lambda *a: (timer_manager.time / 1000)
 
 class TestTimers(TestSystemCalcBase):
 	vebus = 'com.victronenergy.vebus.ttyO1'
 	settings = 'com.victronenergy.settings'
 
 	def setUp(self):
+		# Drive both clocks from the GLib test timer. Only wall time can jump.
+		self.wall_offset = 100000
+		clocks = patch.multiple(sourcetimers, create=True,
+			time=lambda: timer_manager.time / 1000 + self.wall_offset,
+			monotonic=lambda: timer_manager.time / 1000)
+		clocks.start()
+		self.addCleanup(clocks.stop)
 		TestSystemCalcBase.setUp(self)
 		self._add_device(self.vebus, product_name='Multi',
 			values={
@@ -97,31 +98,22 @@ class TestTimers(TestSystemCalcBase):
 			'/Timers/TimeOff': 10,
 		})
 
-
-class TestTimerClockCorrections(unittest.TestCase):
 	def test_clock_corrections_do_not_change_elapsed_time(self):
-		for jump in (-3600, 3600, 86400):
-			for source, state, path in (
-				(1, 3, '/Timers/TimeOnGrid'),
-				(2, 3, '/Timers/TimeOnGenerator'),
-				(0xF0, 3, '/Timers/TimeOnInverter'),
-				(1, 0, '/Timers/TimeOff'),
-			):
-				with self.subTest(jump=jump, path=path):
-					clocks = {'wall': 100000, 'elapsed': 1000}
-					with patch.object(sourcetimers, 'time', lambda: clocks['wall'], create=True), \
-						patch.object(sourcetimers, 'monotonic', lambda: clocks['elapsed'], create=True):
-						timer = SourceTimers()
-						timer._get_time = production_get_time.__get__(timer, SourceTimers)
-						timer._dbusservice = {
-							'/Ac/ActiveIn/Source': source,
-							'/SystemState/State': state, path: 0}
-						timer._on_timer()
-						clocks['wall'] += 10 + jump
-						clocks['elapsed'] += 10
-						timer._on_timer()
-						self.assertEqual(timer._dbusservice[path], 10)
-						clocks['wall'] += 10
-						clocks['elapsed'] += 10
-						timer._on_timer()
-						self.assertEqual(timer._dbusservice[path], 20)
+		sources = (
+			(0, 3, '/Timers/TimeOnGrid'),
+			(1, 3, '/Timers/TimeOnGenerator'),
+			(0xF0, 3, '/Timers/TimeOnInverter'),
+			(0, 0, '/Timers/TimeOff'),
+		)
+		for active_input, state, path in sources:
+			self._monitor.set_value(self.vebus, '/Ac/ActiveIn/ActiveInput', active_input)
+			self._monitor.set_value(self.vebus, '/State', state)
+			for jump in (-3600, 3600, 86400):
+				with self.subTest(path=path, jump=jump):
+					totals = {p: self._service[p] for _, _, p in sources}
+					self.wall_offset += jump
+					for _ in range(2):
+						self._update_values(10000)
+						totals[path] += 10
+						self._check_values(totals)
+						self.assertIs(type(self._service[path]), int)
