@@ -104,3 +104,30 @@ class TestExpiringValue(unittest.TestCase):
 		self.assertTrue(ev.expired)
 		ev.set(2)
 		self.assertFalse(ev.expired)
+
+class TestSmartDict(unittest.TestCase):
+	def test_missing_attribute_and_key(self):
+		from sc_utils import SmartDict
+		flags = SmartDict()
+		self.assertFalse(hasattr(flags, 'LowSoc'))
+		self.assertEqual(getattr(flags, 'LowSoc', 7), 7)
+		with self.assertRaises(AttributeError):
+			flags.LowSoc
+		with self.assertRaises(KeyError):
+			flags['LowSoc']
+
+	def test_present_values_are_not_missing(self):
+		from sc_utils import SmartDict
+		flags = SmartDict(LowSoc=0)
+		self.assertEqual(getattr(flags, 'LowSoc', 7), 0)
+		flags.LowSoc = None
+		self.assertIsNone(flags['LowSoc'])
+		self.assertIsNone(getattr(flags, 'LowSoc', 7))
+
+	def test_deepcopy(self):
+		from copy import deepcopy
+		from sc_utils import SmartDict
+		flags = SmartDict(LowSoc=1)
+		snapshot = deepcopy(flags)
+		flags.LowSoc = 0
+		self.assertEqual(snapshot.LowSoc, 1)
