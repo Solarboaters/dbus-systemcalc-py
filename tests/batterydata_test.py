@@ -91,3 +91,28 @@ class TestHubSystem(TestSystemCalcBase):
 		data = self._service._dbusobjects['/Batteries']
 		self.assertTrue(len(data) == 1)
 		self.assertEqual(data[0]['name'], "battery")
+
+	def _main_battery(self):
+		self._update_values(5000)
+		return next(b for b in self._service['/Batteries'] if b['instance'] == 0)
+
+	def test_zero_power_with_and_without_current(self):
+		service = 'com.victronenergy.battery.ttyO1'
+		self._monitor.set_value(service, '/Dc/0/Power', 0)
+		self.assertEqual(self._main_battery()['power'], 0)
+
+		self._monitor.set_value(service, '/Dc/0/Current', None)
+		self.assertEqual(self._main_battery()['power'], 0)
+
+	def test_missing_power_and_recovery(self):
+		service = 'com.victronenergy.battery.ttyO1'
+		self._monitor.set_value(service, '/Dc/0/Voltage', 12)
+		self._monitor.set_value(service, '/Dc/0/Current', 5)
+		self._monitor.set_value(service, '/Dc/0/Power', None)
+		self.assertEqual(self._main_battery()['power'], 60)
+
+		self._monitor.set_value(service, '/Dc/0/Current', None)
+		self.assertNotIn('power', self._main_battery())
+
+		self._monitor.set_value(service, '/Dc/0/Power', 0)
+		self.assertEqual(self._main_battery()['power'], 0)
